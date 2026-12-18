@@ -1,0 +1,49 @@
+openaev:
+  url: "http://change.me"
+  token: "ChangeMe"
+  # only required for multi-tenancy (Enterprise Edition), keep commented otherwise
+  # tenant_id: "ChangeMe"
+
+collector:
+  id: "ChangeMe"
+  name: 'Wazuh'
+  platform: 'SIEM'
+  period: 'PT1M'
+  log_level: 'error'
+
+wazuh:
+  # Wazuh indexer (OpenSearch) REST endpoint, port 9200.
+  base_url: "https://wazuh.company.com:9200"
+  # Authentication: Wazuh uses an indexer internal user (username/password).
+  # Create a read-only user restricted to the alerts index. The API_KEY and PKI
+  # methods are inherited from the OpenSearch client and only apply if your
+  # indexer is configured for them. Optionally pin the method; unset = inferred.
+  # authentication_type: "USER_PASSWORD"
+  username: "ChangeMe"
+  password: "ChangeMe"
+  # api_key: "ChangeMe"
+  # PKI: certificate and unencrypted key as BASE64-ENCODED PEM files (not
+  # paths, not raw PEM), e.g. `base64 -w0 client.crt` / `base64 -w0 client.key`.
+  # client_cert: "ChangeMe"
+  # client_key: "ChangeMe"
+  alerts_index: "wazuh-alerts-*"
+  # Optional editable Lucene query_string used to fetch the candidate alerts
+  # (unset = built-in default, shown below). Placeholders: {source_ips}
+  # {target_ips} {implant_urls} {implant_names} {start_date} {end_date}
+  # {time_window} {alerts_index}. The `timestamp` range is added separately.
+  # See README "Customizing the alert query" for examples.
+  # query_template: '(data.srcip:({source_ips}) OR agent.ip:({source_ips}) OR data.win.eventdata.sourceIp:({source_ips})) OR (data.dstip:({target_ips}) OR data.win.eventdata.destinationIp:({target_ips})) OR (data.url:({implant_urls}) OR full_log:({implant_urls})) OR (data.win.eventdata.commandLine:({implant_names}) OR data.win.eventdata.parentCommandLine:({implant_names}) OR data.command:({implant_names}) OR full_log:({implant_names}))'
+  # ADVANCED / off by default. Raw process-event index for the implant-marker
+  # drilldown. In Wazuh these live in the archives (wazuh-archives-*), which is
+  # disabled by default. See README; the drilldown field paths still need a
+  # Wazuh-specific port before enabling. Leave empty = IP + time + command-line
+  # marker correlation (the default query already matches the marker).
+  # events_index: "wazuh-archives-*"
+  # dashboard_url: "https://wazuh.company.com:443"
+  verify_ssl: true
+  # CA bundle to verify the indexer's TLS cert (Wazuh ships a self-signed CA:
+  # root-ca.pem from wazuh-certs-tool). Recommended over verify_ssl: false.
+  # ca_cert: "/certs/wazuh-root-ca.pem"
+  time_window: "PT1H"
+  offset: "PT30S"
+  max_retry: 3

@@ -1,0 +1,17 @@
+config.yml
+.env
+src/.env
+tests_integration/integration_test.env
+*.key
+*.crt
+*.pem
+*.p12
+
+# Build artifacts
+dist
+
+# Cache directories
+__pycache__
+.ruff_cache
+.mypy_cache
+.pytest_cache

@@ -1,0 +1,37 @@
+services:
+  collector-wazuh:
+    image: openaev/collector-wazuh:rolling
+    # Variables listed without a value are read from .env (copy src/.env.sample
+    # next to this file) or from the shell. Those set in neither stay unset, so
+    # the collector applies its own defaults. To set one here instead, write
+    # VAR=value; it takes precedence over .env.
+    environment:
+      - OPENAEV_URL
+      - OPENAEV_TOKEN
+      - OPENAEV_TENANT_ID
+      - COLLECTOR_ID
+      - COLLECTOR_NAME
+      - COLLECTOR_PLATFORM
+      - COLLECTOR_PERIOD
+      - COLLECTOR_LOG_LEVEL
+      - WAZUH_BASE_URL
+      - WAZUH_AUTHENTICATION_TYPE
+      - WAZUH_API_KEY
+      - WAZUH_USERNAME
+      - WAZUH_PASSWORD
+      - WAZUH_CLIENT_CERT
+      - WAZUH_CLIENT_KEY
+      - WAZUH_ALERTS_INDEX
+      - WAZUH_QUERY_TEMPLATE
+      - WAZUH_EVENTS_INDEX
+      - WAZUH_DASHBOARD_URL
+      - WAZUH_TIME_WINDOW
+      - WAZUH_MAX_RETRY
+      - WAZUH_OFFSET
+      - WAZUH_VERIFY_SSL
+      - WAZUH_CA_CERT
+    # Uncomment to trust a private CA (e.g. Wazuh-indexer-certutil) and set
+    # WAZUH_CA_CERT=/certs/ca.pem in .env.
+    # volumes:
+    #   - ./certs:/certs:ro
+    restart: always

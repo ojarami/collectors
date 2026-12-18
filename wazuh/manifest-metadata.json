@@ -1,0 +1,18 @@
+{
+  "title": "Wazuh",
+  "slug": "openaev_wazuh",
+  "description": "Validate OpenAEV detection expectations against Wazuh by collecting the alerts its SIEM/XDR raises in response to simulated attacks, correlating them with executed injects and grading the detection expectations.",
+  "short_description": "Collect detections from Wazuh",
+  "use_cases": ["Security response"],
+  "verified": false,
+  "last_verified_date": "",
+  "playbook_supported": false,
+  "max_confidence_level": 80,
+  "support_version": "",
+  "subscription_link": "https://wazuh.com/",
+  "source_code": "https://github.com/OpenAEV-Platform/collectors/tree/main/wazuh",
+  "manager_supported": true,
+  "container_version": "rolling",
+  "container_image": "openaev/collector-wazuh",
+  "container_type": "COLLECTOR"
+}
