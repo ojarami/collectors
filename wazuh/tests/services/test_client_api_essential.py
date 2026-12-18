@@ -354,14 +354,17 @@ class TestWazuhClientAPIEssential:
                 "hits": [
                     {
                         "_source": {
-                            "process": {
-                                "name": "powershell.exe",
-                                "parent": {
-                                    "command_line": (
-                                        f'"C:\\...\\{marker}.exe" --inject-id '
-                                        "0ef06748-10db-4ad0-b718-5b02f169407b"
-                                    )
-                                },
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\Windows\\System32"
+                                        "\\WindowsPowerShell\\v1.0\\powershell.exe",
+                                        "parentCommandLine": (
+                                            f'"C:\\...\\{marker}.exe" --inject-id '
+                                            "0ef06748-10db-4ad0-b718-5b02f169407b"
+                                        ),
+                                    }
+                                }
                             }
                         }
                     }
@@ -398,15 +401,19 @@ class TestWazuhClientAPIEssential:
                 "hits": [
                     {
                         "_source": {
-                            "process": {
-                                "name": "reg.exe",
-                                "command_line": "reg export HKLM\\sam ...",
-                                "entity_id": "E-reg",
-                                "parent": {
-                                    "name": "cmd.exe",
-                                    "command_line": "cmd /c reg export HKLM\\sam",
-                                    "entity_id": "E-cmd",
-                                },
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\Windows\\System32\\reg.exe",
+                                        "commandLine": "reg export HKLM\\sam ...",
+                                        "processGuid": "E-reg",
+                                        "parentImage": "C:\\Windows\\System32\\cmd.exe",
+                                        "parentCommandLine": (
+                                            "cmd /c reg export HKLM\\sam"
+                                        ),
+                                        "parentProcessGuid": "E-cmd",
+                                    }
+                                }
                             }
                         }
                     }
@@ -421,13 +428,15 @@ class TestWazuhClientAPIEssential:
                 "hits": [
                     {
                         "_source": {
-                            "process": {
-                                "name": "cmd.exe",
-                                "entity_id": "E-cmd",
-                                "parent": {
-                                    "name": f"{marker}.exe",
-                                    "entity_id": "E-imp",
-                                },
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\Windows\\System32\\cmd.exe",
+                                        "processGuid": "E-cmd",
+                                        "parentImage": f"C:\\Users\\a\\{marker}.exe",
+                                        "parentProcessGuid": "E-imp",
+                                    }
+                                }
                             }
                         }
                     }
@@ -442,7 +451,9 @@ class TestWazuhClientAPIEssential:
         # Second query must select the parent by entity_id (reuse-safe), not pid.
         second_body = mock_post.call_args_list[1].kwargs["json"]
         filters = second_body["query"]["bool"]["filter"]
-        assert {"term": {"process.entity_id": "E-cmd"}} in filters  # noqa: S101
+        assert {  # noqa: S101
+            "term": {"data.win.eventdata.processGuid": "E-cmd"}
+        } in filters
 
     @patch("src.services.client_api.time.sleep", lambda _s: None)
     @patch.object(WazuhClientAPI, "_execute_query")
@@ -516,27 +527,31 @@ class TestWazuhClientAPIEssential:
                 "hits": [
                     {
                         "_source": {
-                            "process": {
-                                "name": "powershell.exe",
-                                "pid": 5056,
-                                "entity_id": "E-A",
-                                "parent": {
-                                    "name": f"{target}.exe",
-                                    "entity_id": "E-imp-t",
-                                },
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\...\\powershell.exe",
+                                        "processId": "5056",
+                                        "processGuid": "E-A",
+                                        "parentImage": f"C:\\...\\{target}.exe",
+                                        "parentProcessGuid": "E-imp-t",
+                                    }
+                                }
                             }
                         }
                     },
                     {
                         "_source": {
-                            "process": {
-                                "name": "powershell.exe",
-                                "pid": 5056,
-                                "entity_id": "E-B",
-                                "parent": {
-                                    "name": f"{other}.exe",
-                                    "entity_id": "E-imp-o",
-                                },
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\...\\powershell.exe",
+                                        "processId": "5056",
+                                        "processGuid": "E-B",
+                                        "parentImage": f"C:\\...\\{other}.exe",
+                                        "parentProcessGuid": "E-imp-o",
+                                    }
+                                }
                             }
                         }
                     },
@@ -572,10 +587,15 @@ class TestWazuhClientAPIEssential:
                 "hits": [
                     {
                         "_source": {
-                            "process": {
-                                "name": "reg.exe",
-                                "entity_id": "E-reg",
-                                "parent": {"name": "cmd.exe", "entity_id": "E-missing"},
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\Windows\\System32\\reg.exe",
+                                        "processGuid": "E-reg",
+                                        "parentImage": "C:\\Windows\\System32\\cmd.exe",
+                                        "parentProcessGuid": "E-missing",
+                                    }
+                                }
                             }
                         }
                     }
@@ -590,7 +610,17 @@ class TestWazuhClientAPIEssential:
         fallback = Mock()
         fallback.status_code = 200
         fallback.json.return_value = {
-            "hits": {"hits": [{"_source": {"process": {"name": f"{marker}.exe"}}}]}
+            "hits": {
+                "hits": [
+                    {
+                        "_source": {
+                            "data": {
+                                "win": {"eventdata": {"image": f"C:\\a\\{marker}.exe"}}
+                            }
+                        }
+                    }
+                ]
+            }
         }
         mock_post.side_effect = [seed, empty, fallback]
 
@@ -615,10 +645,15 @@ class TestWazuhClientAPIEssential:
                 "hits": [
                     {
                         "_source": {
-                            "process": {
-                                "name": "reg.exe",
-                                "entity_id": "E-reg",
-                                "parent": {"name": "cmd.exe", "entity_id": "E-missing"},
+                            "data": {
+                                "win": {
+                                    "eventdata": {
+                                        "image": "C:\\Windows\\System32\\reg.exe",
+                                        "processGuid": "E-reg",
+                                        "parentImage": "C:\\Windows\\System32\\cmd.exe",
+                                        "parentProcessGuid": "E-missing",
+                                    }
+                                }
                             }
                         }
                     }
@@ -635,8 +670,20 @@ class TestWazuhClientAPIEssential:
         ambiguous.json.return_value = {
             "hits": {
                 "hits": [
-                    {"_source": {"process": {"name": f"{m1}.exe"}}},
-                    {"_source": {"process": {"name": f"{m2}.exe"}}},
+                    {
+                        "_source": {
+                            "data": {
+                                "win": {"eventdata": {"image": f"C:\\a\\{m1}.exe"}}
+                            }
+                        }
+                    },
+                    {
+                        "_source": {
+                            "data": {
+                                "win": {"eventdata": {"image": f"C:\\a\\{m2}.exe"}}
+                            }
+                        }
+                    },
                 ]
             }
         }

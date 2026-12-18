@@ -33,12 +33,15 @@ wazuh:
   # {time_window} {alerts_index}. The `timestamp` range is added separately.
   # See README "Customizing the alert query" for examples.
   # query_template: '(data.srcip:({source_ips}) OR agent.ip:({source_ips}) OR data.win.eventdata.sourceIp:({source_ips})) OR (data.dstip:({target_ips}) OR data.win.eventdata.destinationIp:({target_ips})) OR (data.url:({implant_urls}) OR full_log:({implant_urls})) OR (data.win.eventdata.commandLine:({implant_names}) OR data.win.eventdata.parentCommandLine:({implant_names}) OR data.command:({implant_names}) OR full_log:({implant_names}))'
-  # ADVANCED / off by default. Raw process-event index for the implant-marker
-  # drilldown. In Wazuh these live in the archives (wazuh-archives-*), which is
-  # disabled by default. See README; the drilldown field paths still need a
-  # Wazuh-specific port before enabling. Leave empty = IP + time + command-line
-  # marker correlation (the default query already matches the marker).
-  # events_index: "wazuh-archives-*"
+  # Off by default. Process-event index for the implant-marker drilldown, which
+  # ties each endpoint alert to the exact inject by recovering the OAEV implant
+  # marker from the process ancestry (robust same-host/same-window attribution).
+  # On a Wazuh + Sysmon deployment point it at the alerts index itself: Sysmon
+  # process-creation events (event 1) are indexed there with the marker in
+  # image / parentImage / commandLine / parentCommandLine. Richer ancestry lives
+  # in the archives (wazuh-archives-*, needs logall_json), usable too if enabled.
+  # Leave empty = IP + time + command-line marker correlation (default query).
+  # events_index: "wazuh-alerts-*"
   # dashboard_url: "https://wazuh.company.com:443"
   verify_ssl: true
   # CA bundle to verify the indexer's TLS cert (Wazuh ships a self-signed CA:

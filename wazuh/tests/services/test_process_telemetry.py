@@ -10,7 +10,6 @@ import re
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import pytest
 from src.services.client_api import (
     DEFAULT_QUERY_TEMPLATE,
     MAX_DRILLDOWN_ALERTS,
@@ -30,21 +29,26 @@ MARKER = (
 )
 WAZUH_DIR = Path(__file__).resolve().parents[2]
 
-# Shaped like a real alert: a custom query rule on Windows Security event 4689
-# (process exit) shipped by the System integration. No entity_id, no parent.
+# Shaped like a real alert: a custom rule on Windows Security event 4689
+# (process exit), not a Sysmon process creation. It carries a host (agent.name),
+# a pid and a source IP but no processGuid and no parent, so the drilldown has
+# no ancestry to climb and must fall back to the host telemetry probe.
 WINDOWS_SECURITY_HIT = {
     "_id": "alert-0001",
     "_source": {
-        "@timestamp": "2026-11-09T09:00:31.153Z",
-        "dashboard.alert.rule.name": "Certutil or Bitsadmin execution",
-        "dashboard.alert.uuid": "alert-0001",
-        "host": {"name": "win-ws01", "ip": ["192.0.2.58", "fe80::1"]},
-        "process": {
-            "executable": "C:\\Windows\\System32\\certutil.exe",
-            "name": "certutil.exe",
-            "pid": 33132,
+        "timestamp": "2026-11-09T09:00:31.153Z",
+        "rule": {"description": "Certutil or Bitsadmin execution", "id": "100777"},
+        "agent": {"name": "win-ws01", "ip": "192.0.2.58"},
+        "data": {
+            "srcip": "192.0.2.58",
+            "win": {
+                "system": {"eventID": "4689"},
+                "eventdata": {
+                    "image": "C:\\Windows\\System32\\certutil.exe",
+                    "processId": "33132",
+                },
+            },
         },
-        "event": {"action": "exited-process", "code": "4689"},
     },
 }
 
@@ -76,8 +80,8 @@ class TestHostProcessTelemetryProbe:
         assert alert.host_has_process_telemetry is False  # noqa: S101
         body = search.call_args.args[0]
         filters = body["query"]["bool"]["filter"]
-        assert {"term": {"event.type": "start"}} in filters  # noqa: S101
-        assert {"term": {"host.name": "h"}} in filters  # noqa: S101
+        assert {"term": {"data.win.system.eventID": "1"}} in filters  # noqa: S101
+        assert {"term": {"agent.name": "h"}} in filters  # noqa: S101
 
     def test_no_marker_with_telemetry_is_flagged_true(self):
         client = _client()
@@ -168,7 +172,11 @@ class TestMissingSeedFallsBackToHostMarker:
     @patch("requests.Session.post")
     def test_missing_seed_uses_unique_host_implant(self, mock_post):
         client = _client()
-        implant = {"_source": {"process": {"name": f"{MARKER}.exe"}}}
+        implant = {
+            "_source": {
+                "data": {"win": {"eventdata": {"image": f"C:\\a\\{MARKER}.exe"}}}
+            }
+        }
         mock_post.side_effect = [_response([]), _response([implant])]
 
         marker = client._fetch_source_event_marker(
@@ -203,7 +211,11 @@ class TestWindowsSecurityAlertMatching:
 
     def _match(self, telemetry_hits: list) -> bool:
         service = WazuhExpectationService(config=create_test_config())
-        assert service.drilldown_enabled is True  # noqa: S101  default index
+        # Enable the drilldown explicitly: the Wazuh default events_index is
+        # unset (archives are off by default), so a test that exercises the
+        # drilldown points it at the index holding the Sysmon process events.
+        service.client_api.events_index = "wazuh-alerts-*"
+        service.drilldown_enabled = True
         alert = WazuhResponse.from_raw_response(
             {"hits": {"hits": [WINDOWS_SECURITY_HIT]}}
         ).results[0]
@@ -219,23 +231,14 @@ class TestWindowsSecurityAlertMatching:
         helper = MockObjectsFactory.create_mock_detection_helper(match_result=True)
         return service._any_match(oaev_data, signatures, helper)
 
-    @pytest.mark.skip(
-        reason="implant-marker drilldown pending Wazuh port; off by default. "
-        "See PORTING.md."
-    )
     def test_host_without_process_telemetry_matches_on_ip(self):
         assert self._match([]) is True  # noqa: S101
 
-    @pytest.mark.skip(
-        reason="implant-marker drilldown pending Wazuh port; off by default. "
-        "See PORTING.md."
-    )
     def test_host_with_process_telemetry_but_no_marker_is_rejected(self):
         # The host's process creations are indexed and none leads to this
         # inject's implant: the alert is unrelated, never credited on IP.
-        assert (
-            self._match([{"_source": {"process": {"name": "x"}}}]) is False
-        )  # noqa: S101
+        unrelated = {"_source": {"data": {"win": {"eventdata": {"image": "x.exe"}}}}}
+        assert self._match([unrelated]) is False  # noqa: S101
 
     def test_events_index_drilldown_disabled_by_default(self):
         # Wazuh ships process events only in the archives (off by default), so

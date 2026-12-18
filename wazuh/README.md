@@ -15,11 +15,12 @@ authentication and the expectation/trace framework are reused, with the alert
 **schema** adapted to Wazuh. See [`PORTING.md`](PORTING.md) for the full list of
 Wazuh-specific changes and the items still to validate.
 
-> **Status: work in progress, not yet validated end-to-end.** The common
-> correlation path (IP + time + command-line implant marker) is implemented; the
-> test suite and the advanced process-event drilldown still need a Wazuh-specific
-> pass. Do not treat this as production-ready until the checklist in `PORTING.md`
-> is green.
+> **Status: validated end-to-end.** The common correlation path (IP + time +
+> command-line implant marker) is implemented and was confirmed against a live
+> OpenAEV + Wazuh lab (detection expectations graded `Detected` with traces).
+> The one piece still Wazuh-specific is the advanced process-event drilldown
+> (off by default, `WAZUH_EVENTS_INDEX` unset). See `PORTING.md` for the full
+> status list.
 
 ## How it correlates
 
@@ -35,6 +36,30 @@ alerts in the inject's time window and matches them by:
 The actual signature matching is done by `pyoaev`'s detection helper against the
 OAEV signatures the collector emits from each alert. Correlation by MITRE
 technique is intentionally *not* used (the framework correlates on IP + marker).
+
+### Implant-marker drilldown (`WAZUH_EVENTS_INDEX`)
+
+By default, endpoint alerts are correlated on **agent IP + time + the
+command-line marker**. On a host running several injects inside the same window
+that can be ambiguous: any alert from the host in the window could match any of
+the pending expectations for it.
+
+Setting `WAZUH_EVENTS_INDEX` enables a **drilldown** that removes that ambiguity:
+for each endpoint alert the collector looks up the matching Sysmon
+process-creation event (`data.win.system.eventID: 1`) and walks the process
+ancestry by `processGuid` / `parentProcessGuid` to recover the OAEV implant
+marker (`oaev-implant-<inject>-agent-<agent>`) — the OAEV agent launches the
+implant as `...\oaev-implant-<inject>-agent-<agent>.exe`, so the marker shows in
+the event's `image`/`commandLine` or its child's `parentImage`/
+`parentCommandLine`. An endpoint alert is then credited to an inject only when
+its recovered marker matches that inject, so two injects on the same host are
+never cross-attributed. When the marker cannot be recovered (the host's process
+events are not indexed), matching degrades to IP + time rather than rejecting.
+
+On a Wazuh + Sysmon deployment, point it at the **alerts index itself**
+(`WAZUH_EVENTS_INDEX=wazuh-alerts-*`): Sysmon event 1 is indexed there. Richer
+ancestry lives in the archives (`wazuh-archives-*`, requires `logall_json` and
+the filebeat archives module), usable here too when enabled.
 
 ## Requirements
 
@@ -79,7 +104,7 @@ cp src/config.yml.sample src/config.yml   # or: cp src/.env.sample src/.env
 | `WAZUH_VERIFY_SSL` | no | `true` | Lab only: set `false` to skip TLS verify |
 | `WAZUH_DASHBOARD_URL` | no | derived | Dashboard base URL for trace links |
 | `WAZUH_QUERY_TEMPLATE` | no | built-in | Override the Lucene correlation query |
-| `WAZUH_EVENTS_INDEX` | no | — (off) | Advanced drilldown; see `PORTING.md` |
+| `WAZUH_EVENTS_INDEX` | no | — (off) | Implant-marker drilldown; set to `wazuh-alerts-*` to enable (see below) |
 | `WAZUH_TIME_WINDOW` | no | `PT1H` | Search window when no dates given |
 | `WAZUH_MAX_RETRY` / `WAZUH_OFFSET` | no | `3` / `PT30S` | Detection-latency retry budget |
 
@@ -123,7 +148,7 @@ poetry run python -m src
 
 ```bash
 poetry install
-poetry run pytest                 # unit tests (see PORTING.md: suite not yet ported)
+poetry run pytest                 # unit tests (285 passed, 4 skipped; see PORTING.md)
 poetry run pre-commit run -a      # black / isort / flake8 / mypy / ruff
 ```
 

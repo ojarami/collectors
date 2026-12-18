@@ -492,15 +492,20 @@ class TestFallbackTimingDisambiguation:
     def _hit(self, inject: str, ts: str) -> dict:
         return {
             "_source": {
-                "process": {"name": f"oaev-implant-{inject}-agent-{self.AGENT}"},
-                "@timestamp": ts,
+                "data": {
+                    "win": {
+                        "eventdata": {
+                            "image": (
+                                "C:\\Program Files (x86)\\Filigran\\OAEV Agent"
+                                f"\\oaev-implant-{inject}-agent-{self.AGENT}.exe"
+                            )
+                        }
+                    }
+                },
+                "timestamp": ts,
             }
         }
 
-    @pytest.mark.skip(
-        reason="implant-marker drilldown pending Wazuh port (ECS process.* "
-        "fields); off by default. See PORTING.md."
-    )
     def test_picks_nearest_preceding_lineage(self):
         from unittest.mock import patch
 

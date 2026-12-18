@@ -66,11 +66,6 @@ class TestWazuhExpectationServiceEssential:
             signatures, data_item, helper
         )
 
-    @pytest.mark.skip(
-        reason="deterministic per-inject rejection relies on the implant-marker "
-        "drilldown, which is pending the Wazuh port and off by default "
-        "(endpoint alerts then fall back to IP + time). See PORTING.md."
-    )
     def test_implant_endpoint_alert_without_marker_is_rejected(self):
         """Deterministic: an endpoint alert with no marker is NOT credited on IP.
 
@@ -78,8 +73,13 @@ class TestWazuhExpectationServiceEssential:
         that yields no matching marker must be rejected even if its source IP
         matches - it should have carried the marker, so crediting it on IP would
         misattribute an unrelated same-host alert to this inject.
+
+        Requires the drilldown enabled (the Wazuh default events_index is unset);
+        with it off, endpoint alerts deliberately fall back to IP + time.
         """
         service = WazuhExpectationService(config=create_test_config())
+        service.client_api.events_index = "wazuh-alerts-*"
+        service.drilldown_enabled = True
         helper = MockObjectsFactory.create_mock_detection_helper(match_result=True)
         # Endpoint alert: source IP matches but NO parent_process_name (no marker).
         signatures = [{"type": "source_ipv4_address", "value": "192.0.2.10"}]

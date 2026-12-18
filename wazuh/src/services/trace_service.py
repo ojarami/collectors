@@ -7,9 +7,9 @@ from processing results.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from urllib.parse import quote, urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse
 
 from pyoaev.apis.inject_expectation.model import (  # type: ignore[import-untyped]
     DetectionExpectation,
@@ -422,78 +422,19 @@ class WazuhTraceService:
             string if no base URL can be derived.
 
         """
-        # TODO(port): a per-alert Wazuh dashboard Discover deep link (rison _g/_a
-        # app state + the deployment's wazuh-alerts index-pattern id) is
-        # version-specific and must be validated against the target Wazuh
-        # dashboard. Until then, link to the dashboard base URL so the analyst
-        # can pivot, rather than emit a Kibana-shaped link that Wazuh ignores.
+        # The native per-alert pivot is the alert's own ``dashboard.alert.url``
+        # (handled by ``_resolve_alert_url`` before this fallback is reached). A
+        # collector-built per-alert Discover deep link would need the rison _g/_a
+        # app state plus the deployment's ``wazuh-alerts`` index-pattern id, which
+        # are version- and deployment-specific and cannot be emitted safely
+        # unvalidated (a Kibana-shaped link is silently ignored by the Wazuh
+        # dashboard). So this fallback deliberately returns the dashboard base
+        # URL for the analyst to pivot from.
         try:
             return self._derive_dashboard_base_url()
         except Exception as e:
             self.logger.warning(f"{LOG_PREFIX} Failed to build alert-id trace URL: {e}")
             return ""
-
-    def _build_alerts_url(
-        self, web_base_url: str, kql_query: str, alert_time: str | None = None
-    ) -> str:
-        """Assemble a Wazuh dashboard Security alerts deep link that actually filters.
-
-        The Security Solution alerts page reads its global KQL query and time
-        range from rison-encoded URL state, not from a plain ``query=<kql>``
-        parameter (that is silently ignored, landing on the unfiltered alerts
-        dashboard). This builds the rison ``query`` and ``timerange`` app-state
-        so the page opens filtered to the matched alert(s), the way a SOC analyst
-        pivots from a lead to the underlying alert.
-
-        Args:
-            web_base_url: Wazuh dashboard base URL (no trailing slash).
-            kql_query: The KQL to apply (e.g. ``dashboard.alert.uuid: "<id>"``).
-            alert_time: Alert ``timestamp`` (ISO 8601). When present the range
-                is +/-1h around it (absolute); otherwise a relative last-24h
-                window is used.
-
-        Returns:
-            The deep link URL.
-
-        """
-        # rison: single-quoted strings, () objects, !( ) arrays, !t/!f bools.
-        query_rison = f"(language:kuery,query:'{self._rison_str(kql_query)}')"
-        from_val, to_val, kind = self._rison_timerange(alert_time)
-        timerange_rison = (
-            "(global:(linkTo:!(),timerange:"
-            f"(from:'{from_val}',kind:{kind},to:'{to_val}')))"
-        )
-        return (
-            f"{web_base_url}/app/security/alerts"
-            f"?query={quote(query_rison, safe='')}"
-            f"&timerange={quote(timerange_rison, safe='')}"
-        )
-
-    @staticmethod
-    def _rison_str(value: str) -> str:
-        """Escape a string for use inside a single-quoted rison literal."""
-        # In rison a single quote and a bang are escaped with a leading bang.
-        return value.replace("!", "!!").replace("'", "!'")
-
-    def _rison_timerange(self, alert_time: str | None) -> tuple[str, str, str]:
-        """Compute (from, to, kind) for the alerts time range.
-
-        Anchors an absolute +/-1h window on the alert time so the specific alert
-        is in view; falls back to a relative last-24h window when the alert time
-        is missing or unparseable.
-        """
-        if alert_time:
-            try:
-                ts = datetime.fromisoformat(str(alert_time).replace("Z", "+00:00"))
-                start = (ts - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-                end = (ts + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-                return start, end, "absolute"
-            except ValueError, TypeError:
-                self.logger.debug(
-                    f"{LOG_PREFIX} Unparseable alert_time '{alert_time}', "
-                    "using relative range"
-                )
-        return "now-24h", "now", "relative"
 
     def _build_trace_url_from_expectation(
         self, expectation: DetectionExpectation | PreventionExpectation
@@ -524,8 +465,9 @@ class WazuhTraceService:
                 )
                 return ""
 
-            # TODO(port): see _build_trace_url_from_alert_id - emit the dashboard
-            # base URL until a Wazuh-specific Discover deep link is validated.
+            # See _build_trace_url_from_alert_id: the dashboard base URL is the
+            # deliberate fallback; the per-alert pivot comes from the alert's own
+            # dashboard.alert.url, not a collector-built Discover deep link.
             web_base_url = self._derive_dashboard_base_url()
             self.logger.debug(
                 f"{LOG_PREFIX} Using Wazuh dashboard base URL: {web_base_url}"

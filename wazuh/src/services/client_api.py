@@ -645,9 +645,8 @@ class WazuhClientAPI:
             "query": {
                 "bool": {
                     "filter": [
-                        {"term": {"host.name": host_name}},
-                        {"term": {"event.category": "process"}},
-                        {"term": {"event.type": "start"}},
+                        {"term": {"agent.name": host_name}},
+                        {"term": {"data.win.system.eventID": "1"}},
                         {"range": {"timestamp": {"gte": f"now-{lookback}s"}}},
                     ]
                 }
@@ -678,17 +677,19 @@ class WazuhClientAPI:
         self._marker_cache = {}
         self._telemetry_cache = {}
 
-    # Event ``_source`` fields the drilldown needs: process/parent text (for the
-    # marker) plus the entity ids used to climb the ancestry reuse-safely.
+    # Event ``_source`` fields the drilldown needs: the Sysmon process/parent
+    # text (where the implant marker lands - the OAEV agent launches the implant
+    # as ``...\oaev-implant-<inject>-agent-<agent>.exe``, so the marker shows in
+    # the implant event's ``image``/``commandLine`` and in its child payload
+    # event's ``parentImage``/``parentCommandLine``) plus the process GUIDs used
+    # to climb the ancestry reuse-safely (Sysmon event 1).
     _DRILLDOWN_SOURCE = [  # noqa: RUF012
-        "process.name",
-        "process.command_line",
-        "process.executable",
-        "process.entity_id",
-        "process.parent.name",
-        "process.parent.command_line",
-        "process.parent.executable",
-        "process.parent.entity_id",
+        "data.win.eventdata.image",
+        "data.win.eventdata.commandLine",
+        "data.win.eventdata.processGuid",
+        "data.win.eventdata.parentImage",
+        "data.win.eventdata.parentCommandLine",
+        "data.win.eventdata.parentProcessGuid",
     ]
 
     def _fetch_source_event_marker(  # noqa: C901
@@ -735,7 +736,9 @@ class WazuhClientAPI:
         # each event's own marker before climbing).
         if entity_id:
             frontier = self._fetch_process_events(
-                {"term": {"process.entity_id": entity_id}}, host_name, lookback
+                {"term": {"data.win.eventdata.processGuid": entity_id}},
+                host_name,
+                lookback,
             )
         elif pid is not None:
             # A pid-only seed (e.g. a PowerShell ScriptBlock alert carries pid but
@@ -775,7 +778,7 @@ class WazuhClientAPI:
                 visited.add(entity_id)
                 frontier.extend(
                     self._fetch_process_events(
-                        {"term": {"process.entity_id": entity_id}},
+                        {"term": {"data.win.eventdata.processGuid": entity_id}},
                         host_name,
                         lookback,
                     )
@@ -833,16 +836,20 @@ class WazuhClientAPI:
                     "must": [
                         {
                             "query_string": {
-                                "query": (
-                                    "process.name:oaev-implant-* "
-                                    "OR process.parent.name:oaev-implant-*"
-                                ),
+                                "query": "*oaev-implant-*",
+                                "fields": [
+                                    "data.win.eventdata.image",
+                                    "data.win.eventdata.parentImage",
+                                    "data.win.eventdata.commandLine",
+                                    "data.win.eventdata.parentCommandLine",
+                                ],
                                 "lenient": True,
+                                "analyze_wildcard": True,
                             }
                         }
                     ],
                     "filter": [
-                        {"term": {"host.name": host_name}},
+                        {"term": {"agent.name": host_name}},
                         {
                             "range": {
                                 "timestamp": {
@@ -903,7 +910,7 @@ class WazuhClientAPI:
             return None
         try:
             return datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-        except ValueError, TypeError:
+        except (ValueError, TypeError):
             return None
 
     def _nearest_preceding_marker(
@@ -964,7 +971,10 @@ class WazuhClientAPI:
                 "lte": f"{alert_time}||+{PID_SEED_BUFFER_SECONDS}s",
             }
         events = self._fetch_process_events(
-            {"term": {"process.pid": pid}}, host_name, lookback, time_range
+            {"term": {"data.win.eventdata.processId": str(pid)}},
+            host_name,
+            lookback,
+            time_range,
         )
         if not events or not alert_time:
             return events
@@ -1013,7 +1023,7 @@ class WazuhClientAPI:
             "query": {
                 "bool": {
                     "filter": [
-                        {"term": {"host.name": host_name}},
+                        {"term": {"agent.name": host_name}},
                         match_clause,
                         {"range": {"timestamp": ts_range}},
                     ]
@@ -1135,37 +1145,65 @@ class WazuhClientAPI:
         )
 
     @staticmethod
-    def _event_entity_ids(source: dict[str, Any]) -> tuple[str | None, str | None]:
-        """Return an event's own and parent ``process.entity_id``.
+    def _eventdata(source: dict[str, Any]) -> dict[str, Any]:
+        """Return a Sysmon event's ``data.win.eventdata`` dict.
 
-        Handles both nested (``{"process": {"parent": {...}}}``) and flattened
-        (``"process.parent.entity_id"``) ECS layouts.
+        Handles both the nested layout OpenSearch returns for a
+        ``data.win.eventdata.*`` ``_source`` selection
+        (``{"data": {"win": {"eventdata": {...}}}}``) and a flattened layout
+        (keys like ``"data.win.eventdata.processGuid"``).
 
         Args:
             source: The ``_source`` of a process event.
 
         Returns:
-            Tuple ``(own_entity_id, parent_entity_id)`` (either may be None).
+            The event-data mapping (possibly empty).
 
         """
-        own = source.get("process.entity_id")
-        parent = source.get("process.parent.entity_id")
-        proc = source.get("process")
-        if isinstance(proc, dict):
-            own = own or proc.get("entity_id")
-            parent_obj = proc.get("parent")
-            if isinstance(parent_obj, dict):
-                parent = parent or parent_obj.get("entity_id")
+        data = source.get("data")
+        if isinstance(data, dict):
+            win = data.get("win")
+            if isinstance(win, dict):
+                ed = win.get("eventdata")
+                if isinstance(ed, dict):
+                    return ed
+        prefix = "data.win.eventdata."
+        flat = {k[len(prefix) :]: v for k, v in source.items() if k.startswith(prefix)}
+        return flat
+
+    @classmethod
+    def _event_entity_ids(cls, source: dict[str, Any]) -> tuple[str | None, str | None]:
+        """Return a Sysmon event's own and parent process GUID.
+
+        The Sysmon ``processGuid`` is the reuse-safe ancestry key (unlike a raw
+        pid it is not reused across process lifetimes), the Wazuh equivalent of
+        the ECS ``process.entity_id`` the drilldown climbs by.
+
+        Args:
+            source: The ``_source`` of a process event.
+
+        Returns:
+            Tuple ``(own_process_guid, parent_process_guid)`` (either may be None).
+
+        """
+        ed = cls._eventdata(source)
+        own = ed.get("processGuid")
+        parent = ed.get("parentProcessGuid")
         own = own if isinstance(own, str) else None
         parent = parent if isinstance(parent, str) else None
         return own, parent
 
-    @staticmethod
-    def _collect_process_text(source: dict[str, Any]) -> str:
-        """Flatten every process/parent-process text field of an event ``_source``.
+    @classmethod
+    def _collect_process_text(cls, source: dict[str, Any]) -> str:
+        """Flatten every Sysmon process/parent text field of an event ``_source``.
 
-        Handles both nested (``{"process": {"parent": {...}}}``) and flattened
-        (``"process.parent.command_line"``) ECS layouts.
+        Joins the image paths and command lines of the process and its parent -
+        the fields the implant marker
+        (``oaev-implant-<inject>-agent-<agent>``) can land in: the OAEV agent
+        launches the implant as an ``oaev-implant-*.exe``, so the marker appears
+        in the implant event's ``image``/``commandLine`` and in its child
+        payload event's ``parentImage``/``parentCommandLine``. Handles both the
+        nested ``data.win.eventdata`` layout and a flattened one.
 
         Args:
             source: The ``_source`` of an events-index hit.
@@ -1174,25 +1212,10 @@ class WazuhClientAPI:
             A single string joining all process/parent text values.
 
         """
+        ed = cls._eventdata(source)
         parts: list[str] = []
-        proc = source.get("process")
-        if isinstance(proc, dict):
-            parent = proc.get("parent")
-            containers = [proc, parent if isinstance(parent, dict) else {}]
-            for container in containers:
-                for key in ("name", "command_line", "executable"):
-                    value = container.get(key)
-                    if isinstance(value, str):
-                        parts.append(value)
-        for key in (
-            "process.name",
-            "process.command_line",
-            "process.executable",
-            "process.parent.name",
-            "process.parent.command_line",
-            "process.parent.executable",
-        ):
-            value = source.get(key)
+        for key in ("image", "commandLine", "parentImage", "parentCommandLine"):
+            value = ed.get(key)
             if isinstance(value, str):
                 parts.append(value)
         return " ".join(parts)
@@ -1286,8 +1309,7 @@ class WazuhClientAPI:
             "query": {
                 "bool": {
                     "filter": [
-                        {"term": {"event.category": "process"}},
-                        {"term": {"event.type": "start"}},
+                        {"term": {"data.win.system.eventID": "1"}},
                         {"range": {"timestamp": {"gte": "now-1d"}}},
                     ]
                 }
